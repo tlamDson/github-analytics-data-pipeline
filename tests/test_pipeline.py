@@ -380,7 +380,7 @@ def test_reset_smoke_database_drops_and_recreates(tmp_path):
     assert targets == ["md:"]
     assert log == [
         "DROP DATABASE IF EXISTS repopulse_smoke",
-        "CREATE DATABASE repopulse_smoke",
+        "CREATE DATABASE repopulse_smoke (TRANSIENT)",
         "close",
     ]
 
@@ -425,6 +425,6 @@ def test_cli_md_reset_uses_the_stubbed_connect(monkeypatch):
     assert targets == ["md:"]
     assert log == [
         "DROP DATABASE IF EXISTS repopulse_smoke",
-        "CREATE DATABASE repopulse_smoke",
+        "CREATE DATABASE repopulse_smoke (TRANSIENT)",
         "close",
     ]

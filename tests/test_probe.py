@@ -135,13 +135,21 @@ class FakeCursor:
 
 
 class FakeConnection:
-    def __init__(self, select_row=(1,)):
+    """``md:`` connection; ``databases`` are the names md_information_schema.databases lists."""
+
+    def __init__(self, select_row=(1,), databases=("repopulse",)):
         self.sql = []
+        self.params = []
         self.select_row = select_row
+        self.databases = databases
         self.closed = False
 
-    def execute(self, sql):
+    def execute(self, sql, params=None):
         self.sql.append(sql)
+        self.params.append(params)
+        if "md_information_schema.databases" in sql.lower():
+            (name,) = params
+            return FakeCursor((name,) if name in self.databases else None)
         return FakeCursor(self.select_row if "select 1" in sql.lower() else None)
 
     def close(self):
@@ -883,15 +891,37 @@ def test_sql_bad_http_path_is_fail():
 # --- MotherDuck ---------------------------------------------------------------
 
 
-def test_motherduck_pass_creates_database_and_selects_one():
-    connect = FakeConnect()
-    ctx, _, _ = make_ctx(connect=connect)
+def test_motherduck_pass_checks_the_configured_database_and_creates_nothing():
+    connect = FakeConnect(FakeConnection(databases=("repopulse_transient",)))
+    env = {**FULL_ENV, "MOTHERDUCK_DATABASE": " repopulse_transient "}
+    ctx, _, _ = make_ctx(env=env, connect=connect)
     result = probe.check_motherduck(ctx)
     assert result.status == PASS
+    assert "repopulse_transient" in result.detail
     assert connect.calls == ["md:"]
     sql = [s.lower() for s in connect.conn.sql]
-    assert "create database if not exists repopulse" in sql
+    assert not [s for s in sql if "create" in s]
+    assert ["repopulse_transient"] in connect.conn.params
     assert "select 1" in sql
+    assert connect.conn.closed is True
+
+
+def test_motherduck_without_the_setting_checks_repopulse_like_dbt():
+    # transform/profiles.yml: MOTHERDUCK_DATABASE unset or empty means `repopulse`.
+    connect = FakeConnect(FakeConnection(databases=("repopulse",)))
+    ctx, _, _ = make_ctx(env={**FULL_ENV, "MOTHERDUCK_DATABASE": ""}, connect=connect)
+    assert probe.check_motherduck(ctx).status == PASS
+    assert ["repopulse"] in connect.conn.params
+
+
+def test_motherduck_missing_database_is_fail_and_creates_nothing():
+    connect = FakeConnect(FakeConnection(databases=("repopulse",)))
+    env = {**FULL_ENV, "MOTHERDUCK_DATABASE": "repopulse_transient"}
+    ctx, _, _ = make_ctx(env=env, connect=connect)
+    result = probe.check_motherduck(ctx)
+    assert result.status == FAIL
+    assert "repopulse_transient" in result.detail
+    assert not [s for s in connect.conn.sql if "create" in s.lower()]
     assert connect.conn.closed is True
 
 

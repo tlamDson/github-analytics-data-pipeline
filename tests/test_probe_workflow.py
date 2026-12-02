@@ -133,6 +133,13 @@ def test_runs_probe_dbt_debug_and_uploads_artifact():
     assert "probe-result.json" in paths and "probe-result.md" in paths
 
 
+def test_probe_and_dbt_debug_get_the_gold_database_setting():
+    # The MotherDuck check and `dbt debug --target motherduck` look at the database named by the
+    # repository variable (repopulse_transient), never a hard-coded `repopulse`.
+    (job,) = jobs(load()).values()
+    assert job["env"].get("MOTHERDUCK_DATABASE") == "${{ vars.MOTHERDUCK_DATABASE }}"
+
+
 def test_install_pins_duckdb_to_a_version_motherduck_supports():
     # MotherDuck rejects DuckDB clients newer than the version its extension supports, so an
     # unpinned install fails the MotherDuck checks for a reason unrelated to the account.
