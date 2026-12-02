@@ -11,6 +11,20 @@ The detailed rules below always apply, not only when asked:
 @.claude/rules/tech-defaults.md
 @.claude/rules/workflow.md
 
+## Read before any task
+Every chat and session reads these before it edits a file or asks the repo owner; the
+orchestrator's hook refuses those until they are open. A rule that answers a question decides it:
+apply it and name it.
+- `CLAUDE.md` (this file)
+- `.claude/rules/command-style.md`
+- `.claude/rules/developer-guide.md`
+- `.claude/rules/tdd.md`
+- `.claude/rules/tech-defaults.md`
+- `.claude/rules/workflow.md`
+- `docs/lam-checklist.md`
+- `README.md` (search it for the task's topic)
+- `docs/` (search it for the task's topic)
+
 ## Mandatory rules (must not be violated)
 
 - **Git flow:** feature → `develop` (squash), release `develop` → `main` (merge commit). No direct push to `develop`/`main`, no force push, no `--admin`. `main` is the default branch (cron only runs there).
