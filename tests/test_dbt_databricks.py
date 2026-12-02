@@ -47,6 +47,8 @@ MACROS = TRANSFORM / "macros"
 MACRO_FILES = ("cross_db.sql", "mask_pii.sql")
 STAGING = TRANSFORM / "models" / "staging" / "stg_gharchive_events.sql"
 FCT = TRANSFORM / "models" / "gold" / "fct_events.sql"
+DIM_USER = TRANSFORM / "models" / "gold" / "dim_user.sql"
+PUB_DIM_USER = TRANSFORM / "models" / "public" / "pub_dim_user.sql"
 PROFILES = TRANSFORM / "profiles.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 SALT = "d2-test-salt"
@@ -523,6 +525,43 @@ def test_unknown_silver_source_is_a_compile_error():
         render_model(STAGING, "duckdb", {"silver_gharchive_source": "lake"})
 
 
+def _fct_incremental_sql(prefix: str, columns: list[str]) -> str:
+    """fct_events rendered for an incremental run over an existing table with these columns."""
+
+    class _Adapter:
+        @staticmethod
+        def get_columns_in_relation(relation):
+            assert relation == "__this__"
+            return [{"name": c} for c in columns]
+
+    macro = MACROS / "load_watermark.sql"
+    context = {"config": lambda **kw: "", "ref": lambda name: f"__ref__{name}", "this": "__this__"}
+    context |= {"is_incremental": lambda: True, "target": {"type": prefix}, "adapter": _Adapter()}
+    text = macro.read_text(encoding="utf-8") if macro.exists() else ""
+    module = jinja2.Environment().from_string(text, globals=context).module
+    if macro.exists():
+        context["load_watermark"] = module.load_watermark
+    sql = jinja2.Environment().from_string(FCT.read_text(encoding="utf-8")).render(**context)
+    return " ".join(strip_comments_and_strings(sql).split())
+
+
+@pytest.mark.parametrize(
+    ("prefix", "columns"),
+    [
+        ("databricks", ["event_id", "actor_id"]),
+        ("duckdb", ["event_id", "actor_id"]),
+        ("snowflake", ["EVENT_ID", "ACTOR_ID"]),
+    ],
+)
+def test_fct_events_reads_its_watermark_only_from_a_table_with_loaded_at(prefix, columns):
+    """Without the column, max(loaded_at) would bind to the outer staging row (T-0097)."""
+    marker = "LOADED_AT" if prefix == "snowflake" else "loaded_at"
+    new = _fct_incremental_sql(prefix, [*columns, marker])
+    assert "max(loaded_at)" in new and "from __this__" in new
+    old = _fct_incremental_sql(prefix, columns)
+    assert "max(loaded_at)" not in old and "__this__" not in old
+
+
 @pytest.mark.parametrize(
     ("prefix", "strategy"),
     [("databricks", "merge"), ("duckdb", "delete+insert"), ("snowflake", "delete+insert")],
@@ -531,6 +570,44 @@ def test_fct_events_incremental_strategy_per_adapter(prefix, strategy):
     _, cfg = render_model(FCT, prefix)
     assert cfg.get("incremental_strategy") == strategy
     assert cfg.get("unique_key") == "event_id"
+
+
+@pytest.mark.parametrize("model", [DIM_USER, PUB_DIM_USER], ids=lambda p: p.stem)
+@pytest.mark.parametrize(
+    ("prefix", "strategy"),
+    [("databricks", "merge"), ("duckdb", "delete+insert"), ("snowflake", "delete+insert")],
+)
+def test_dim_user_incremental_strategy_per_adapter(model, prefix, strategy):
+    _, cfg = render_model(model, prefix)
+    assert cfg.get("materialized") == "incremental"
+    assert cfg.get("incremental_strategy") == strategy
+    assert cfg.get("unique_key") == "user_key"
+
+
+def _watermark(columns: list[str], relation: str = "gold.dim_user") -> str:
+    """``load_watermark`` rendered for a relation with these columns."""
+
+    class _Adapter:
+        @staticmethod
+        def get_columns_in_relation(rel):
+            assert rel == relation
+            return [{"name": c} for c in columns]
+
+    text = (MACROS / "load_watermark.sql").read_text(encoding="utf-8")
+    module = jinja2.Environment().from_string(text, globals={"adapter": _Adapter()}).module
+    return " ".join(str(module.load_watermark(relation)).split())
+
+
+@pytest.mark.parametrize("name", ["loaded_at", "LOADED_AT"], ids=["duckdb-databricks", "snowflake"])
+def test_load_watermark_reads_loaded_at_whatever_the_adapter_case(name):
+    assert _watermark(["user_key", name]) == (
+        "(select coalesce(max(loaded_at), cast('1970-01-01' as timestamp)) from gold.dim_user)"
+    )
+
+
+def test_load_watermark_of_a_table_without_loaded_at_does_not_reference_it():
+    sql = _watermark(["USER_KEY", "ACTOR_ID"])
+    assert sql == "cast('1970-01-01' as timestamp)"
 
 
 def _parse(work: Path, dbt_vars: dict | None = None) -> dict:
@@ -598,5 +675,11 @@ def test_pyproject_has_a_separate_databricks_extra():
     with PYPROJECT.open("rb") as fh:
         deps = tomllib.load(fh)["project"]["optional-dependencies"]
     assert "databricks" in deps
-    assert any(re.match(r"dbt-databricks\s*>=\s*1\.8", d) for d in deps["databricks"]), deps
+    # A floor of at least 1.8, not exactly 1.8: dependabot raises it (PR #119).
+    floors = [
+        tuple(int(p) for p in m.groups())
+        for m in (re.match(r"dbt-databricks\s*>=\s*(\d+)\.(\d+)", d) for d in deps["databricks"])
+        if m
+    ]
+    assert floors and max(floors) >= (1, 8), deps
     assert not any(d.startswith("dbt-databricks") for d in deps["dbt"]), deps["dbt"]

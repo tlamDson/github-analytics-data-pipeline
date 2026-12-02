@@ -2,7 +2,7 @@
 
 RepoPulse: a small data platform that measures the "health" of open source projects in the data ecosystem (Spark, dbt, DuckDB, Airflow, Kafka...) from public GitHub event data (GH Archive), together with a simulated app event stream that follows a logging spec. Stack: Python 3.11, PySpark + Delta Lake (Databricks Free Edition, or running on a GitHub Actions runner on the fallback path), dbt (DuckDB on CI, Databricks SQL or MotherDuck for gold), GitHub Actions for orchestration, a static dashboard on GitHub Pages.
 
-**Path currently running: A (fallback)** — PySpark + Delta on a GitHub Actions runner, gold on MotherDuck (the DuckDB version is pinned to the one MotherDuck supports). The probe rerun with the correct personal access token (2026-11-11) came out `primary`: Databricks can be controlled from GitHub Actions. Path A still runs, per the Plan v2 path-selection rule (`python -m repopulse.pathdecision`), because `runs.csv` does not yet have enough scheduled runs to apply the rule. Details and when to reapply it: `docs/probe-result.md`.
+**Path currently running: A (fallback)** — PySpark + Delta on a GitHub Actions runner, gold on MotherDuck (the DuckDB version is pinned to the one MotherDuck supports). The probe rerun with the correct personal access token (2026-11-11) came out `primary`: Databricks can be controlled from GitHub Actions. Path A still runs, per the Plan v2 path-selection rule (`python -m repopulse.pathdecision`), because rule 1 drops path B on the scheduled runs of `runs.csv` (Databricks refused new runs, `FEATURE_DISABLED`). Details and when to reapply it: `docs/probe-result.md`.
 
 Plan: `docs/plan.md`. Progress: merged PRs (`gh pr list --state merged`), orchestrated by conductor (`D:\Desktop\Conductor`). Items waiting on the repo owner: `docs/lam-checklist.md`.
 
@@ -10,6 +10,20 @@ The detailed rules below always apply, not only when asked:
 
 @.claude/rules/tech-defaults.md
 @.claude/rules/workflow.md
+
+## Read before any task
+Every chat and session reads these before it edits a file or asks the repo owner; the
+orchestrator's hook refuses those until they are open. A rule that answers a question decides it:
+apply it and name it.
+- `CLAUDE.md` (this file)
+- `.claude/rules/command-style.md`
+- `.claude/rules/developer-guide.md`
+- `.claude/rules/tdd.md`
+- `.claude/rules/tech-defaults.md`
+- `.claude/rules/workflow.md`
+- `docs/lam-checklist.md`
+- `README.md` (search it for the task's topic)
+- `docs/` (search it for the task's topic)
 
 ## Mandatory rules (must not be violated)
 
@@ -76,13 +90,16 @@ python -m repopulse.databricks_job run --source gharchive --date 2026-10-25 --ho
 python -m repopulse.pipeline {window,timed,counts,row,md-reset} --help   # helpers of .github/workflows/pipeline.yml (hourly incremental batch); docs/pipeline.md
 python -m repopulse.pathcompare summary --runs runs.csv --out out/path-summary.md   # D3: run count, success rate, p50/p95 (nearest-rank) end-to-end/per step/queueing of path-a-runner vs path-b-databricks, from runs.csv only
 python -m repopulse.pathdecision --runs runs.csv --doc docs/probe-result.md [--check]   # D4: the Plan v2 primary-path selection rule (trigger=schedule only) -> the block between the path-decision markers of docs/probe-result.md; --check exits 1 on a mismatch; without --doc it prints to stdout
-python -m repopulse.pathcompare {window,runner-waits,warehouse-start,queries,md-ensure,row} --help   # helpers of .github/workflows/path-comparison.yml (A runner+MotherDuck repopulse_path_a vs B Databricks, same data window; cron only runs after a release); docs/path-comparison.md
+python -m repopulse.pathcompare {window,runner-waits,warehouse-start,queries,md-ensure,row} --help   # helpers of .github/workflows/path-comparison.yml (A runner+MotherDuck repopulse_path_a vs B Databricks, same data window; `workflow_dispatch` only, the cron is removed); docs/path-comparison.md
 python -m repopulse.dagspec {window,wait,row,check-ingest} --help   # helpers of the Airflow DAG dags/repopulse_pipeline.py and .github/workflows/airflow.yml (N-day backfill, variant airflow-backfill-<N>d; Airflow only runs on a Linux runner); docs/airflow.md
-python -m dbt.cli.main build --project-dir transform --profiles-dir transform --target ci --full-refresh   # rebuild fct_events (staging keeps history); when this is needed: docs/dbt-models.md
+python -m dbt.cli.main build --project-dir transform --profiles-dir transform --target ci --full-refresh   # rebuild dim_user, public dim_user and fct_events (staging keeps history); when this is needed: docs/dbt-models.md
 python -m repopulse.quality faults --seed 42 --users 30 --days 2 --clean-runs 2 --git-sha <sha> --report out/dq-faults.json --out out/dq-fault-row.csv   # the 6 simkit (simulated) faults through Spark; exit 1 on a missed fault/false alarm (needs PII_HASH_SALT, Java 17); docs/data-quality.md
 python -m repopulse.quality check --database ci.duckdb --report out/dq-report.json   # volume + freshness of stg_gharchive_events (md:repopulse needs MOTHERDUCK_TOKEN); thresholds in repopulse/quality.toml
 python -m repopulse.quality gap --ingest --report out/dq-gap.json   # a known-missing GH Archive hour must be caught (hours declared in [volume.reference])
 python -m repopulse.quality alert --report out/dq-report.json --run-url <url> --dry-run   # data-incident Issue; without --dry-run it calls gh (GH_TOKEN), one open issue per check kind
+
+python -m repopulse.golddb migrate --source repopulse --target repopulse_transient   # copy gold into a new TRANSIENT MotherDuck database and verify it (docs/motherduck-storage.md); only in the motherduck-transient.yml workflow, after the owner's OK
+python -m repopulse.golddb backup --database md:repopulse --out <directory outside the repo>   # staging to parquet, owner's machine only: refuses on GitHub Actions (public repo)
 
 python -m repopulse.export_site --db ci.duckdb --runs runs.csv --out _site   # 6 public marts + runs.csv -> site + Tableau CSV; a missing mart/column exits 1 (docs/dashboard.md)
 python -m http.server 8000 --bind 127.0.0.1 --directory _site                # preview the site locally
