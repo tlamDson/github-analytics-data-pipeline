@@ -233,7 +233,7 @@ def reset_smoke_database(name: str, *, connect: Callable[[str], object] | None =
     con = connect("md:")
     try:
         con.execute(f"DROP DATABASE IF EXISTS {name}")
-        con.execute(f"CREATE DATABASE {name}")
+        con.execute(f"CREATE DATABASE {name} (TRANSIENT)")
     finally:
         con.close()
 

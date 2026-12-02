@@ -27,7 +27,7 @@ success rate only from `runs.csv`. The path-selection rule is applied by D4; thi
   the other path's row.
 - **Does not touch A's production:** A's gold is written to the MotherDuck database `repopulse_path_a`
   (`MOTHERDUCK_DATABASE`, `transform/profiles.yml`), created by
-  `python -m repopulse.pathcompare md-ensure` (`CREATE DATABASE IF NOT EXISTS`; rejects `repopulse`
+  `python -m repopulse.pathcompare md-ensure` (`CREATE DATABASE IF NOT EXISTS ... (TRANSIENT)`; rejects `repopulse`
   and `*_smoke`). `pipeline.yml`'s `repopulse` and the freshness check are not written to. `duckdb==1.5.6` is pinned
   as in `pipeline.yml`. This database keeps staging history across runs like `repopulse`
   (idempotent by `event_id`).
@@ -145,6 +145,6 @@ The scheduled rows are in `runs.csv` and the rule is applied ([`probe-result.md`
 longer has a `schedule:` block: each scheduled run wrote a second copy of the data to the MotherDuck database
 `repopulse_path_a`. A cron runs from the file on `main`, so the old one keeps firing until the next release, or until
 the repo owner runs `gh workflow disable path-comparison.yml`. Dropping the database `repopulse_path_a` is also the
-repo owner's decision (it cannot be undone; `md-ensure` creates it again, empty, on the next dispatch).
+repo owner's decision (it cannot be undone; `md-ensure` creates it again, empty and TRANSIENT, on the next dispatch).
 
 This document does not copy numbers; measurements are read only from `runs.csv`.

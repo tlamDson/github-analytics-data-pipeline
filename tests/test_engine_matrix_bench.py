@@ -371,7 +371,9 @@ class _FakeMDConnection:
     def execute(self, sql, params=None):
         owner = self.owner
         owner.statements.append(sql)
-        create_db = re.fullmatch(r"\s*CREATE DATABASE IF NOT EXISTS (\w+)\s*", sql, re.I)
+        create_db = re.fullmatch(
+            r"\s*CREATE DATABASE IF NOT EXISTS (\w+) \(TRANSIENT\)\s*", sql, re.I
+        )
         if create_db:
             name = create_db.group(1)
             if name not in owner.attached:
@@ -408,7 +410,7 @@ def test_motherduck_loads_its_own_database_and_writes_a_client_timed_row(day, tm
     assert notes["duckdb"] == duckdb.__version__
     assert fake.databases == ["md:"]
     joined = "\n".join(fake.statements)
-    assert "CREATE DATABASE IF NOT EXISTS repopulse_matrix" in joined
+    assert "CREATE DATABASE IF NOT EXISTS repopulse_matrix (TRANSIENT)" in joined
     assert re.search(r"CREATE OR REPLACE TABLE raw_events\b", joined)
     assert re.search(r"CREATE OR REPLACE TABLE repos\b", joined)
     assert not re.search(r"\brepopulse(_smoke)?\.", joined), "never writes gold or smoke"

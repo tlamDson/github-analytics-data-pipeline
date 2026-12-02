@@ -840,7 +840,7 @@ def test_ensure_database_creates_if_missing():
 
     pc.ensure_database(pc.PATH_A_DATABASE, connect=connect)
     assert opened == ["md:"]
-    assert log == [f"CREATE DATABASE IF NOT EXISTS {pc.PATH_A_DATABASE}", "close"]
+    assert log == [f"CREATE DATABASE IF NOT EXISTS {pc.PATH_A_DATABASE} (TRANSIENT)", "close"]
 
 
 @pytest.mark.parametrize("name", ["repopulse", "Repopulse", "x; drop", "", "repopulse_smoke"])

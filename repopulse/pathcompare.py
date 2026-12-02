@@ -710,7 +710,7 @@ def queries_duckdb(
 
 
 def ensure_database(name: str, *, connect: Callable[[str], Any] | None = None) -> None:
-    """``CREATE DATABASE IF NOT EXISTS`` on MotherDuck; never the production or smoke database."""
+    """Create ``name`` TRANSIENT on MotherDuck if missing; never the production or smoke db."""
     if not isinstance(name, str) or not _DB_NAME.fullmatch(name):
         raise PathCompareError(f"database name must match {_DB_NAME.pattern} (got {name!r})")
     if name == PRODUCTION_DATABASE or name.endswith("_smoke"):
@@ -721,7 +721,7 @@ def ensure_database(name: str, *, connect: Callable[[str], Any] | None = None) -
         connect = duckdb.connect
     con = connect("md:")
     try:
-        con.execute(f"CREATE DATABASE IF NOT EXISTS {name}")
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {name} (TRANSIENT)")
     finally:
         con.close()
 
