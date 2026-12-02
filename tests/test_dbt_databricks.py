@@ -675,5 +675,11 @@ def test_pyproject_has_a_separate_databricks_extra():
     with PYPROJECT.open("rb") as fh:
         deps = tomllib.load(fh)["project"]["optional-dependencies"]
     assert "databricks" in deps
-    assert any(re.match(r"dbt-databricks\s*>=\s*1\.8", d) for d in deps["databricks"]), deps
+    # A floor of at least 1.8, not exactly 1.8: dependabot raises it (PR #119).
+    floors = [
+        tuple(int(p) for p in m.groups())
+        for m in (re.match(r"dbt-databricks\s*>=\s*(\d+)\.(\d+)", d) for d in deps["databricks"])
+        if m
+    ]
+    assert floors and max(floors) >= (1, 8), deps
     assert not any(d.startswith("dbt-databricks") for d in deps["dbt"]), deps["dbt"]
