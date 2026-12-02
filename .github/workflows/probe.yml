@@ -34,6 +34,8 @@ jobs:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
       MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
+      # Gold database (docs/motherduck-storage.md), unset = `repopulse`; the probe only checks it exists.
+      MOTHERDUCK_DATABASE: ${{ vars.MOTHERDUCK_DATABASE }}
     steps:
       - uses: actions/checkout@v4
 

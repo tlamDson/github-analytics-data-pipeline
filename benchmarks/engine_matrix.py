@@ -484,7 +484,7 @@ def measure_motherduck(
     check_md_database(database)
     con = connect("md:")
     try:
-        con.execute(f"CREATE DATABASE IF NOT EXISTS {database}")
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {database} (TRANSIENT)")
         con.execute(f"USE {database}")
         start = time.perf_counter()
         row_count = load_tables(con, files, seed)
