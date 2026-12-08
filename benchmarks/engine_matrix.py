@@ -1160,7 +1160,6 @@ def main(
         }
         # stdout carries only the summary: PySpark's atexit `taskkill` on Windows
         # (pyspark/java_gateway.py) inherits fd 1, so point fd 1 at stderr first.
-        sys.stdout.flush()
         summary_out = os.fdopen(os.dup(1), "w")
         os.dup2(2, 1)
         with summary_out:
