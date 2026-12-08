@@ -914,6 +914,13 @@ def test_motherduck_without_the_setting_checks_repopulse_like_dbt():
     assert ["repopulse"] in connect.conn.params
 
 
+def test_motherduck_secrets_built_without_the_database_check_repopulse():
+    connect = FakeConnect(FakeConnection(databases=("repopulse",)))
+    ctx = ProbeContext(Secrets(motherduck_token="t"), FakeTransport(), connect=connect)
+    assert probe.check_motherduck(ctx).status == PASS
+    assert ["repopulse"] in connect.conn.params
+
+
 def test_motherduck_missing_database_is_fail_and_creates_nothing():
     connect = FakeConnect(FakeConnection(databases=("repopulse",)))
     env = {**FULL_ENV, "MOTHERDUCK_DATABASE": "repopulse_transient"}
