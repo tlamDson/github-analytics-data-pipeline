@@ -1158,7 +1158,13 @@ def main(
             "driver_memory": args.spark_driver_memory,
             "shuffle_partitions": args.spark_shuffle_partitions,
         }
-        print(json.dumps(spark_child(files, args.seed, args.runs, cfg)))
+        # stdout carries only the summary: PySpark's atexit `taskkill` on Windows
+        # (pyspark/java_gateway.py) inherits fd 1, so point fd 1 at stderr first.
+        sys.stdout.flush()
+        summary_out = os.fdopen(os.dup(1), "w")
+        os.dup2(2, 1)
+        with summary_out:
+            print(json.dumps(spark_child(files, args.seed, args.runs, cfg)), file=summary_out)
         return 0
 
     if args.engine == "snowflake":
