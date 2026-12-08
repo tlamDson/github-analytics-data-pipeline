@@ -422,6 +422,7 @@ def test_reset_smoke_database_empties_an_existing_one_without_replacing_it():
     fake.con.execute("CREATE SCHEMA repopulse_smoke.main_gold")
     fake.con.execute("CREATE TABLE repopulse_smoke.main_gold.fct_events AS SELECT 1 AS id")
     fake.con.execute("CREATE TABLE repopulse_smoke.main.seed AS SELECT 1 AS id")
+    fake.con.execute('CREATE TABLE repopulse_smoke.main."odd""name" AS SELECT 1 AS id')
     fake.con.execute(
         "CREATE VIEW repopulse_smoke.main_gold.v AS SELECT * FROM repopulse_smoke.main.seed"
     )
