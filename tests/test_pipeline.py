@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -356,33 +357,94 @@ def test_table_counts_missing_table_fails_clearly(tmp_path, capsys):
 # ---------------------------------------------------------------- MotherDuck smoke database
 
 
-class FakeConnection:
-    def __init__(self, log):
-        self.log = log
+class FakeMotherDuck:
+    """``md:`` on a local DuckDB. ``CREATE DATABASE IF NOT EXISTS <n> (TRANSIENT)`` attaches an
+    in-memory database, ``md_information_schema.databases`` answers the transient flag (the
+    lookup repopulse/golddb.py runs on the real account); every other statement runs on DuckDB."""
 
-    def execute(self, sql):
-        self.log.append(sql)
-        return self
+    def __init__(self):
+        self.con = duckdb.connect()
+        self.transient: dict[str, bool] = {}
+        self.sql: list[str] = []
+        self.closed = False
+
+    def add(self, name, *, transient):
+        self.con.execute(f"ATTACH ':memory:' AS {name}")
+        self.transient[name] = transient
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+        create = re.fullmatch(r"CREATE DATABASE IF NOT EXISTS (\w+) \(TRANSIENT\)", sql)
+        if create:
+            if create.group(1) not in self.transient:
+                self.add(create.group(1), transient=True)
+            return self.con.execute("SELECT 1")
+        if "md_information_schema.databases" in sql:
+            (name,) = params
+            flag = self.transient.get(name)
+            return self.con.execute("SELECT ?::BOOLEAN WHERE ?", [flag, flag is not None])
+        if re.search(r"\b(DROP|CREATE)\s+(OR\s+REPLACE\s+)?DATABASE\b", sql, re.I):
+            raise AssertionError(f"md-reset must never drop or replace a database: {sql}")
+        return self.con.execute(sql, params)
+
+    def relations(self, database):
+        return self.con.execute(
+            "SELECT table_schema || '.' || table_name FROM system.information_schema.tables "
+            "WHERE table_catalog = ? ORDER BY 1",
+            [database],
+        ).fetchall()
 
     def close(self):
-        self.log.append("close")
+        self.closed = True
 
 
-def test_reset_smoke_database_drops_and_recreates(tmp_path):
-    log: list[str] = []
-    targets: list[str] = []
-
-    def connect(target):
+def _connect_to(fake, targets):
+    def connect(target, *args, **kwargs):
         targets.append(target)
-        return FakeConnection(log)
+        return fake
 
-    pipeline.reset_smoke_database("repopulse_smoke", connect=connect)
+    return connect
+
+
+def test_reset_smoke_database_creates_a_missing_one_transient():
+    fake, targets = FakeMotherDuck(), []
+    pipeline.reset_smoke_database("repopulse_smoke", connect=_connect_to(fake, targets))
     assert targets == ["md:"]
-    assert log == [
-        "DROP DATABASE IF EXISTS repopulse_smoke",
-        "CREATE DATABASE repopulse_smoke (TRANSIENT)",
-        "close",
-    ]
+    assert fake.sql[0] == "CREATE DATABASE IF NOT EXISTS repopulse_smoke (TRANSIENT)"
+    assert fake.transient == {"repopulse_smoke": True}
+    assert fake.closed is True
+
+
+def test_reset_smoke_database_empties_an_existing_one_without_replacing_it():
+    fake, targets = FakeMotherDuck(), []
+    fake.add("repopulse_smoke", transient=True)
+    fake.add("other_db", transient=True)
+    fake.con.execute("CREATE SCHEMA repopulse_smoke.main_gold")
+    fake.con.execute("CREATE TABLE repopulse_smoke.main_gold.fct_events AS SELECT 1 AS id")
+    fake.con.execute("CREATE TABLE repopulse_smoke.main.seed AS SELECT 1 AS id")
+    fake.con.execute(
+        "CREATE VIEW repopulse_smoke.main_gold.v AS SELECT * FROM repopulse_smoke.main.seed"
+    )
+    fake.con.execute("CREATE TABLE other_db.main.keep AS SELECT 1 AS id")
+
+    pipeline.reset_smoke_database("repopulse_smoke", connect=_connect_to(fake, targets))
+
+    assert fake.relations("repopulse_smoke") == []
+    assert fake.relations("other_db") == [("main.keep",)]
+    assert not [s for s in fake.sql if re.search(r"\bDROP\s+DATABASE\b", s, re.I)]
+    assert fake.closed is True
+
+
+def test_reset_smoke_database_refuses_a_standard_database_and_touches_nothing():
+    fake, targets = FakeMotherDuck(), []
+    fake.add("repopulse_smoke", transient=False)
+    fake.con.execute("CREATE TABLE repopulse_smoke.main.seed AS SELECT 1 AS id")
+
+    with pytest.raises(pipeline.PipelineError, match="not TRANSIENT"):
+        pipeline.reset_smoke_database("repopulse_smoke", connect=_connect_to(fake, targets))
+
+    assert fake.relations("repopulse_smoke") == [("main.seed",)]
+    assert fake.closed is True
 
 
 @pytest.mark.parametrize("name", ["repopulse", "REPOPULSE", "prod", "smoke; DROP DATABASE x", ""])
@@ -413,18 +475,8 @@ def test_cli_md_reset_refuses_production_database(name, monkeypatch, capsys):
 def test_cli_md_reset_uses_the_stubbed_connect(monkeypatch):
     # Proof that the stub point above is the one the CLI really uses. Only repopulse_smoke here:
     # if the stub were bypassed, the database touched is the throwaway smoke one.
-    log: list[str] = []
-    targets: list[str] = []
-
-    def connect(target, *args, **kwargs):
-        targets.append(target)
-        return FakeConnection(log)
-
-    monkeypatch.setattr(duckdb, "connect", connect)
+    fake, targets = FakeMotherDuck(), []
+    monkeypatch.setattr(duckdb, "connect", _connect_to(fake, targets))
     assert pipeline.main(["md-reset", "--database", "repopulse_smoke"]) == 0
     assert targets == ["md:"]
-    assert log == [
-        "DROP DATABASE IF EXISTS repopulse_smoke",
-        "CREATE DATABASE repopulse_smoke (TRANSIENT)",
-        "close",
-    ]
+    assert fake.sql[0] == "CREATE DATABASE IF NOT EXISTS repopulse_smoke (TRANSIENT)"

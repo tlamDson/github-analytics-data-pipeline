@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -127,3 +128,45 @@ def test_every_create_database_is_transient_and_never_replaces():
         f"{where}: {stmt}" for where, stmt in create_statements() if not is_transient_create(stmt)
     ]
     assert not offenders, "standard database created at:\n" + "\n".join(offenders)
+
+
+def _offenders(found):
+    return [stmt for _, stmt in found if not is_transient_create(stmt)]
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    return tmp_path
+
+
+def test_a_standard_create_split_over_lines_in_sql_is_found(root):
+    path = root / "transform" / "x.sql"
+    path.parent.mkdir()
+    path.write_text("CREATE\n  DATABASE repopulse;\n", encoding="utf-8")
+    assert _offenders(_sql_statements(path))
+
+
+def test_a_standard_create_split_over_lines_in_a_workflow_is_found(root):
+    path = root / "w.yml"
+    path.write_text(
+        "jobs:\n  j:\n    steps:\n      - run: |\n"
+        "          duckdb md: <<'SQL'\n          CREATE\n            DATABASE repopulse;\n"
+        "          SQL\n",
+        encoding="utf-8",
+    )
+    assert _offenders(_workflow_statements(path))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'con.execute("CREATE DATABASE a (TRANSIENT); CREATE DATABASE b")\n',
+        'con.execute("CREATE "\n            "DATABASE b")\n',
+        'con.execute(f"""\n    CREATE DATABASE {name} (TRANSIENT);\n    CREATE DATABASE b\n""")\n',
+    ],
+)
+def test_a_standard_create_hidden_in_a_python_string_is_found(root, source):
+    path = root / "x.py"
+    path.write_text(source, encoding="utf-8")
+    assert _offenders(_python_statements(path))
