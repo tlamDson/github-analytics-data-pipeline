@@ -4,7 +4,7 @@
 - ``build_row``: one ``runs.csv`` row per scheduled run (schema of ``repopulse.runs_log``).
 - ``timed``: run one pipeline step as a subprocess and record its wall time.
 - ``table_counts``: row counts of staging + gold (incremental re-run must not change them).
-- ``reset_smoke_database``: recreate the MotherDuck smoke database, never the real one.
+- ``reset_smoke_database``: empty the MotherDuck smoke database, never the real one.
 """
 
 from __future__ import annotations

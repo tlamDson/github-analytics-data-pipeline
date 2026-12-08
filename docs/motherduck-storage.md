@@ -90,7 +90,8 @@ It takes effect once the workflow files with the setting are on `main` (after a 
 
 Every `CREATE DATABASE` in the code and workflows asks for `(TRANSIENT)` and never uses `OR REPLACE` (`md-ensure`,
 `md-reset`, the engine matrix and `golddb migrate`); `tests/test_transient_databases.py` fails on any that does not.
-`IF NOT EXISTS` leaves an existing database as it is; only `md-reset` drops, and only a `*_smoke` database.
+`IF NOT EXISTS` leaves an existing database as it is; no command drops or replaces a database. `md-reset` empties a `*_smoke` database
+table by table and refuses one that is not TRANSIENT.
 
 ## Rollback
 

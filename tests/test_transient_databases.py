@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CODE_DIRS = ("repopulse", "benchmarks", "scripts", "dags", "eventspec", "simkit", "transform")
 SKIP_PARTS = {"__pycache__", "target", "dbt_packages", "logs"}
 CREATE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?DATABASE\b", re.I)
+# A statement ends at `;`, at the quote that closes the string it is written in, or at the end.
+STATEMENT_END = re.compile(r"[;\"'`]")
 # Sites known to create a MotherDuck database; the scan must see them, or it checks nothing.
 KNOWN_SITES = {
     "repopulse/golddb.py",
@@ -48,9 +50,26 @@ def _rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def statements_in(text: str) -> Iterator[tuple[int, str]]:
+    """(line, statement) of every CREATE DATABASE in ``text``, over line breaks too."""
+    for match in CREATE.finditer(text):
+        end = STATEMENT_END.search(text, match.end())
+        statement = text[match.start() : end.start() if end else len(text)]
+        yield text.count("\n", 0, match.start()) + 1, " ".join(statement.split())
+
+
+def _string_value(node: ast.AST) -> str:
+    """The text of a string literal; an f-string keeps its ``{...}`` fields as written."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    return "".join(
+        part.value if isinstance(part, ast.Constant) else "{" + ast.unparse(part.value) + "}"
+        for part in node.values
+    )
+
+
 def _python_statements(path: Path) -> Iterator[tuple[str, str]]:
-    text = path.read_text(encoding="utf-8")
-    tree = ast.parse(text)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     skip: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
@@ -62,24 +81,21 @@ def _python_statements(path: Path) -> Iterator[tuple[str, str]]:
         is_str = isinstance(node, ast.Constant) and isinstance(node.value, str)
         if id(node) in skip or not (is_str or isinstance(node, ast.JoinedStr)):
             continue
-        segment = ast.get_source_segment(text, node) or ""
-        if CREATE.search(segment):
-            yield f"{_rel(path)}:{node.lineno}", segment
+        for _, statement in statements_in(_string_value(node)):
+            yield f"{_rel(path)}:{node.lineno}", statement
 
 
 def _sql_statements(path: Path) -> Iterator[tuple[str, str]]:
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if CREATE.search(line):
-            yield f"{_rel(path)}:{number}", line
+    for line, statement in statements_in(path.read_text(encoding="utf-8")):
+        yield f"{_rel(path)}:{line}", statement
 
 
 def _workflow_statements(path: Path) -> Iterator[tuple[str, str]]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     for job_name, job in (data.get("jobs") or {}).items():
         for index, step in enumerate(job.get("steps") or []):
-            for line in str(step.get("run", "")).splitlines():
-                if CREATE.search(line):
-                    yield f"{_rel(path)} jobs.{job_name}.steps[{index}]", line
+            for _, statement in statements_in(str(step.get("run", ""))):
+                yield f"{_rel(path)} jobs.{job_name}.steps[{index}]", statement
 
 
 def create_statements() -> list[tuple[str, str]]:
