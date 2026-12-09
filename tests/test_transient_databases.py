@@ -186,3 +186,40 @@ def test_a_standard_create_hidden_in_a_python_string_is_found(root, source):
     path = root / "x.py"
     path.write_text(source, encoding="utf-8")
     assert _offenders(_python_statements(path))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE /* a\n   note */ DATABASE repopulse;\n",
+        "CREATE -- a note\n  DATABASE repopulse;\n",
+        "CREATE /* x */ OR /* y */ REPLACE DATABASE repopulse (TRANSIENT);\n",
+        "CREATE DATABASE repopulse /*\n  (TRANSIENT)\n*/;\n",
+        "CREATE DATABASE repopulse -- (TRANSIENT)\n;\n",
+    ],
+)
+def test_a_standard_create_behind_a_sql_comment_is_found(root, sql):
+    path = root / "x.sql"
+    path.write_text(sql, encoding="utf-8")
+    assert _offenders(_sql_statements(path)), list(_sql_statements(path))
+
+
+def test_a_standard_create_behind_a_comment_in_a_python_string_is_found(root):
+    path = root / "x.py"
+    path.write_text('con.execute("""CREATE /* x */\n DATABASE b""")\n', encoding="utf-8")
+    assert _offenders(_python_statements(path))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE DATABASE repopulse /* a note */ (TRANSIENT);\n",
+        "CREATE DATABASE repopulse /* don't; stop */ (TRANSIENT);\n",
+        "CREATE DATABASE repopulse -- it's new\n  (TRANSIENT);\n",
+    ],
+)
+def test_a_transient_create_with_a_comment_is_accepted(root, sql):
+    path = root / "x.sql"
+    path.write_text(sql, encoding="utf-8")
+    found = list(_sql_statements(path))
+    assert found and not _offenders(found), found
