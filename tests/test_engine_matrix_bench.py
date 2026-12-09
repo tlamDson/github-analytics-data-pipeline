@@ -16,6 +16,8 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -371,7 +373,9 @@ class _FakeMDConnection:
     def execute(self, sql, params=None):
         owner = self.owner
         owner.statements.append(sql)
-        create_db = re.fullmatch(r"\s*CREATE DATABASE IF NOT EXISTS (\w+)\s*", sql, re.I)
+        create_db = re.fullmatch(
+            r"\s*CREATE DATABASE IF NOT EXISTS (\w+) \(TRANSIENT\)\s*", sql, re.I
+        )
         if create_db:
             name = create_db.group(1)
             if name not in owner.attached:
@@ -408,7 +412,7 @@ def test_motherduck_loads_its_own_database_and_writes_a_client_timed_row(day, tm
     assert notes["duckdb"] == duckdb.__version__
     assert fake.databases == ["md:"]
     joined = "\n".join(fake.statements)
-    assert "CREATE DATABASE IF NOT EXISTS repopulse_matrix" in joined
+    assert "CREATE DATABASE IF NOT EXISTS repopulse_matrix (TRANSIENT)" in joined
     assert re.search(r"CREATE OR REPLACE TABLE raw_events\b", joined)
     assert re.search(r"CREATE OR REPLACE TABLE repos\b", joined)
     assert not re.search(r"\brepopulse(_smoke)?\.", joined), "never writes gold or smoke"
@@ -938,6 +942,57 @@ def test_spark_child_output_is_the_last_json_line():
 def test_spark_child_output_that_is_broken_is_an_error(stdout):
     with pytest.raises(bench.EngineMatrixError):
         bench.parse_child_output(stdout)
+
+
+# Captured from a real run on Windows (mutation gate, 2026-12-08): PySpark registers an atexit
+# `taskkill /f /t` (pyspark/java_gateway.py) that inherits the child's stdout and prints this.
+TASKKILL_LINE = (
+    "SUCCESS: The process with PID 14772 (child process of PID 11344) has been terminated."
+)
+
+_CHILD_WITH_ATEXIT_PROCESS = """
+import atexit, json, subprocess, sys
+from benchmarks import engine_matrix as bench
+
+def at_exit():
+    # the real taskkill (not waited for) writes after the child's own stdout is flushed
+    sys.stdout.flush()
+    subprocess.run([sys.executable, "-c", "print(%r)"], check=True)
+
+def fake_spark_child(files, seed, runs, cfg):
+    atexit.register(at_exit)
+    return json.loads(%r)
+
+bench.spark_child = fake_spark_child
+bench.naive_duckdb.input_files = lambda data_dir: []
+sys.exit(bench.main(["--engine", "spark", "--spark-child", "--data-dir", "."]))
+"""
+
+
+def test_spark_child_summary_stays_the_last_stdout_line_when_a_process_prints_at_exit():
+    payload = {
+        "spark_version": "3.5.3",
+        "row_count": 34,
+        "load_seconds": 1.0,
+        "startup_seconds": 4.0,
+        "warmup": 1,
+        "runs": [timed_run(1.0)],
+        "results": {q: {"columns": ["a"], "rows": [[1]]} for q in QUERIES},
+    }
+    script = _CHILD_WITH_ATEXIT_PROCESS % (TASKKILL_LINE, json.dumps(payload))
+
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert bench.parse_child_output(proc.stdout)["row_count"] == 34
+    assert TASKKILL_LINE in proc.stderr
 
 
 @pytest.mark.spark

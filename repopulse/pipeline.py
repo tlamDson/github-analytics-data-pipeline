@@ -8,7 +8,7 @@ to test in Python than in shell:
 - ``build_row``: the ``runs.csv`` row of one run (schema of ``repopulse.runs_log``).
 - ``timed``: run one step as a subprocess and record its wall time in a JSON file.
 - ``counts``: row counts of staging + gold (an incremental re-run must not change them).
-- ``md-reset``: recreate the MotherDuck smoke database used by pull requests, never the real one.
+- ``md-reset``: empty the MotherDuck smoke database used by pull requests, never the real one.
 
 Usage: ``python -m repopulse.pipeline {window,row,timed,counts,md-reset} --help``.
 """
@@ -220,8 +220,16 @@ def table_counts(database: str) -> dict[str, int]:
 # ---------------------------------------------------------------- MotherDuck smoke database
 
 
+def _quoted(*parts: str) -> str:
+    return ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+
+
 def reset_smoke_database(name: str, *, connect: Callable[[str], object] | None = None) -> None:
-    """Drop and recreate the MotherDuck database ``name``; only ``*_smoke`` names are allowed."""
+    """Empty the MotherDuck database ``name``, created TRANSIENT when missing; only ``*_smoke``.
+
+    The database itself is never dropped or replaced (T-0113). An existing standard database is
+    an error: the tables dropped from it would stay in failsafe for 7 days.
+    """
     if not isinstance(name, str) or not _SMOKE_DB.fullmatch(name):
         raise PipelineError(
             f"refusing to reset database {name!r}: only names matching {_SMOKE_DB.pattern}"
@@ -232,8 +240,23 @@ def reset_smoke_database(name: str, *, connect: Callable[[str], object] | None =
         connect = duckdb.connect
     con = connect("md:")
     try:
-        con.execute(f"DROP DATABASE IF EXISTS {name}")
-        con.execute(f"CREATE DATABASE {name}")
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {name} (TRANSIENT)")
+        row = con.execute(
+            "SELECT transient FROM md_information_schema.databases WHERE name = ?", [name]
+        ).fetchone()
+        if row is None or row[0] is not True:
+            raise PipelineError(
+                f"database {name} is not TRANSIENT; md-reset never replaces a database, "
+                "drop it by hand first"
+            )
+        relations = con.execute(
+            "SELECT table_schema, table_name, table_type FROM system.information_schema.tables "
+            "WHERE table_catalog = ?",
+            [name],
+        ).fetchall()
+        for schema, table, table_type in relations:
+            kind = "VIEW" if table_type == "VIEW" else "TABLE"
+            con.execute(f"DROP {kind} IF EXISTS {_quoted(name, schema, table)}")
     finally:
         con.close()
 
@@ -272,7 +295,9 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--database", required=True, help="DuckDB file or md:<database>")
     c.add_argument("--out", type=Path, required=True)
 
-    m = sub.add_parser("md-reset", help="drop and recreate a MotherDuck *_smoke database")
+    m = sub.add_parser(
+        "md-reset", help="empty a TRANSIENT MotherDuck *_smoke database (created if missing)"
+    )
     m.add_argument("--database", required=True)
     return p
 

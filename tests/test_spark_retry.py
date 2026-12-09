@@ -7,6 +7,8 @@ PySpark raised ``JAVA_GATEWAY_EXITED`` and every ``@pytest.mark.spark`` test err
 """
 
 import ast
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -157,3 +159,17 @@ def test_spark_fixture_retries_the_builder_configured_with_delta():
     (arg,) = call.args
     assert isinstance(arg, ast.Name)
     assert arg.id in configured
+
+
+# Gate run on 2026-12-08, three pytest processes starting Spark at once: one never got a JVM.
+#   The process cannot access the file because it is being used by another process.
+#   The system cannot find the file ...\Temp\spark-class-launcher-output-13581.txt.
+# spark-class2.cmd writes %TEMP%\spark-class-launcher-output-%RANDOM%.txt, and %RANDOM% repeats in
+# cmd processes started together; PySpark then waits forever (exit code 0 is not "exited").
+@pytest.mark.spark
+@pytest.mark.skipif(sys.platform != "win32", reason="spark-class2.cmd is the Windows launcher")
+def test_spark_fixture_gives_the_windows_launcher_a_temp_dir_of_this_run(spark, tmp_path_factory):
+    del spark
+    temp = Path(os.environ["TEMP"])
+    assert temp.is_relative_to(tmp_path_factory.getbasetemp())
+    assert os.environ["TMP"] == str(temp)

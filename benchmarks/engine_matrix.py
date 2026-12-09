@@ -484,7 +484,7 @@ def measure_motherduck(
     check_md_database(database)
     con = connect("md:")
     try:
-        con.execute(f"CREATE DATABASE IF NOT EXISTS {database}")
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {database} (TRANSIENT)")
         con.execute(f"USE {database}")
         start = time.perf_counter()
         row_count = load_tables(con, files, seed)
@@ -1158,7 +1158,12 @@ def main(
             "driver_memory": args.spark_driver_memory,
             "shuffle_partitions": args.spark_shuffle_partitions,
         }
-        print(json.dumps(spark_child(files, args.seed, args.runs, cfg)))
+        # stdout carries only the summary: PySpark's atexit `taskkill` on Windows
+        # (pyspark/java_gateway.py) inherits fd 1, so point fd 1 at stderr first.
+        summary_out = os.fdopen(os.dup(1), "w")
+        os.dup2(2, 1)
+        with summary_out:
+            print(json.dumps(spark_child(files, args.seed, args.runs, cfg)), file=summary_out)
         return 0
 
     if args.engine == "snowflake":

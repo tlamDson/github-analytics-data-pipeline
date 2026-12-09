@@ -47,7 +47,7 @@ Does not touch the gold database (the setting is empty on a pull request). The c
 
 1. A second `dbt build` on the same parquet, comparing `python -m repopulse.pipeline counts` before/after with
    `diff`: a re-run must not change the row counts of staging and gold.
-2. With `MOTHERDUCK_TOKEN`: `md-reset --database repopulse_smoke` (accepts only `*_smoke` names), build
+2. With `MOTHERDUCK_TOKEN`: `md-reset --database repopulse_smoke` (accepts only `*_smoke` names; creates it TRANSIENT when missing, otherwise drops its tables and views, never the database; a standard one is an error), build
    the `motherduck` target twice with `MOTHERDUCK_DATABASE=repopulse_smoke`, compare row counts.
 
 A PR's `runs.csv` row has `variant=pipeline-pr-smoke`; for schedule/dispatch it is `pipeline-incremental`.

@@ -170,6 +170,7 @@ class Secrets:
     http_path: str = ""
     motherduck_token: str = ""
     host_raw: str = ""
+    motherduck_database: str = ""
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Secrets:
@@ -182,6 +183,7 @@ class Secrets:
             http_path=get("DATABRICKS_HTTP_PATH"),
             motherduck_token=get("MOTHERDUCK_TOKEN"),
             host_raw=get("DATABRICKS_HOST"),
+            motherduck_database=get("MOTHERDUCK_DATABASE"),
         )
 
     def missing(self, names: Sequence[str]) -> list[str]:
@@ -563,17 +565,26 @@ def _duckdb_connect(database: str) -> Any:
 
 @_check(MOTHERDUCK, needs=("MOTHERDUCK_TOKEN",))
 def check_motherduck(ctx: ProbeContext) -> tuple[str, str]:
-    """Connect to ``md:`` (duckdb reads MOTHERDUCK_TOKEN), ensure db ``repopulse``, ``select 1``."""
+    """Connect to ``md:`` (duckdb reads MOTHERDUCK_TOKEN), check the gold database, ``select 1``.
+
+    The gold database is ``MOTHERDUCK_DATABASE`` (unset = ``repopulse``, as in
+    ``transform/profiles.yml``). Nothing is created: a missing database is a FAIL.
+    """
+    database = ctx.secrets.motherduck_database or "repopulse"
     connect = ctx.connect or _duckdb_connect
     con = connect("md:")
     try:
-        con.execute("CREATE DATABASE IF NOT EXISTS repopulse")
+        found = con.execute(
+            "SELECT name FROM md_information_schema.databases WHERE name = ?", [database]
+        ).fetchone()
         row = con.execute("select 1").fetchone()
     finally:
         con.close()
+    if found is None:
+        return FAIL, f"database {database} does not exist on MotherDuck (nothing created)"
     if row is None or row[0] != 1:
         return FAIL, "select 1 on MotherDuck returned an unexpected row"
-    return PASS, "connected to MotherDuck; database repopulse exists; select 1 ok"
+    return PASS, f"connected to MotherDuck; database {database} exists; select 1 ok"
 
 
 # --- orchestration and decision -----------------------------------------------

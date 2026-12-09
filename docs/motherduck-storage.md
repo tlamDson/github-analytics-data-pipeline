@@ -85,8 +85,13 @@ It takes effect once the workflow files with the setting are on `main` (after a 
    ```
 
 6. **Drop the old database** (Lam's OK), by hand in MotherDuck: `DROP DATABASE repopulse;`. Its failsafe bytes only
-   drain 7 days after that. After the drop, do not run `probe.yml`: its MotherDuck check runs
-   `CREATE DATABASE IF NOT EXISTS repopulse` and would leave a new, empty standard database behind.
+   drain 7 days after that. `probe.yml` creates nothing: its MotherDuck check only confirms that the database
+   named by `MOTHERDUCK_DATABASE` exists.
+
+Every `CREATE DATABASE` in the code and workflows asks for `(TRANSIENT)` and never uses `OR REPLACE` (`md-ensure`,
+`md-reset`, the engine matrix and `golddb migrate`); `tests/test_transient_databases.py` fails on any that does not.
+`IF NOT EXISTS` leaves an existing database as it is; no command drops or replaces a database. `md-reset` empties a `*_smoke` database
+table by table and refuses one that is not TRANSIENT.
 
 ## Rollback
 

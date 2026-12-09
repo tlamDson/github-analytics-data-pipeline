@@ -92,6 +92,12 @@ def spark(tmp_path_factory):
 
     os.environ["PYSPARK_PYTHON"] = sys.executable
     os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+    if sys.platform == "win32":
+        # spark-class2.cmd writes %TEMP%\spark-class-launcher-output-%RANDOM%.txt and %RANDOM%
+        # repeats in processes started together: parallel test runs shared the file and PySpark
+        # waited forever for a JVM that never started. Every JVM of this run gets its own TEMP.
+        launcher_temp = str(tmp_path_factory.mktemp("spark-launcher-temp"))
+        os.environ["TEMP"] = os.environ["TMP"] = launcher_temp
 
     from delta import configure_spark_with_delta_pip
     from pyspark.sql import SparkSession
