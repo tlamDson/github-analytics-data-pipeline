@@ -51,14 +51,31 @@ def _rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def _block_comment_end(text: str, start: int) -> int:
+    """Index after the ``/* */`` comment opened at ``start``; DuckDB nests block comments."""
+    depth = 0
+    i = start
+    while i < len(text):
+        if text.startswith("/*", i):
+            depth += 1
+            i += 2
+        elif text.startswith("*/", i):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    return len(text)
+
+
 def _statement_from(text: str, start: int) -> str:
     """The statement that starts at ``start``, its SQL comments (``/* */``, ``--``) dropped."""
     out: list[str] = []
     i = start
     while i < len(text):
         if text.startswith("/*", i):
-            close = text.find("*/", i + 2)
-            i = len(text) if close < 0 else close + 2
+            i = _block_comment_end(text, i)
             out.append(" ")
         elif text.startswith("--", i):
             close = text.find("\n", i)
