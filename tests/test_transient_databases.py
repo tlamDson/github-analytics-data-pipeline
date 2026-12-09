@@ -20,9 +20,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CODE_DIRS = ("repopulse", "benchmarks", "scripts", "dags", "eventspec", "simkit", "transform")
 SKIP_PARTS = {"__pycache__", "target", "dbt_packages", "logs"}
-CREATE = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?DATABASE\b", re.I)
+CREATE_WORD = re.compile(r"\bCREATE\b", re.I)
+CREATE = re.compile(r"CREATE\s+(?:OR\s+REPLACE\s+)?DATABASE\b", re.I)
 # A statement ends at `;`, at the quote that closes the string it is written in, or at the end.
-STATEMENT_END = re.compile(r"[;\"'`]")
+STATEMENT_END = ";\"'`"
 # Sites known to create a MotherDuck database; the scan must see them, or it checks nothing.
 KNOWN_SITES = {
     "repopulse/golddb.py",
@@ -50,12 +51,32 @@ def _rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def _statement_from(text: str, start: int) -> str:
+    """The statement that starts at ``start``, its SQL comments (``/* */``, ``--``) dropped."""
+    out: list[str] = []
+    i = start
+    while i < len(text):
+        if text.startswith("/*", i):
+            close = text.find("*/", i + 2)
+            i = len(text) if close < 0 else close + 2
+            out.append(" ")
+        elif text.startswith("--", i):
+            close = text.find("\n", i)
+            i = len(text) if close < 0 else close
+        elif text[i] in STATEMENT_END:
+            break
+        else:
+            out.append(text[i])
+            i += 1
+    return " ".join("".join(out).split())
+
+
 def statements_in(text: str) -> Iterator[tuple[int, str]]:
-    """(line, statement) of every CREATE DATABASE in ``text``, over line breaks too."""
-    for match in CREATE.finditer(text):
-        end = STATEMENT_END.search(text, match.end())
-        statement = text[match.start() : end.start() if end else len(text)]
-        yield text.count("\n", 0, match.start()) + 1, " ".join(statement.split())
+    """(line, statement) of every CREATE DATABASE in ``text``, over line breaks and comments."""
+    for match in CREATE_WORD.finditer(text):
+        statement = _statement_from(text, match.start())
+        if CREATE.match(statement):
+            yield text.count("\n", 0, match.start()) + 1, statement
 
 
 def _string_value(node: ast.AST) -> str:
@@ -196,6 +217,7 @@ def test_a_standard_create_hidden_in_a_python_string_is_found(root, source):
         "CREATE /* x */ OR /* y */ REPLACE DATABASE repopulse (TRANSIENT);\n",
         "CREATE DATABASE repopulse /*\n  (TRANSIENT)\n*/;\n",
         "CREATE DATABASE repopulse -- (TRANSIENT)\n;\n",
+        "CREATE/* x */DATABASE repopulse;\n",
     ],
 )
 def test_a_standard_create_behind_a_sql_comment_is_found(root, sql):
