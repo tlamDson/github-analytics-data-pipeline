@@ -218,6 +218,9 @@ def test_a_standard_create_hidden_in_a_python_string_is_found(root, source):
         "CREATE DATABASE repopulse /*\n  (TRANSIENT)\n*/;\n",
         "CREATE DATABASE repopulse -- (TRANSIENT)\n;\n",
         "CREATE/* x */DATABASE repopulse;\n",
+        # DuckDB nests block comments: `(TRANSIENT)` and `DATABASE` below are still commented out.
+        "CREATE DATABASE repopulse /* a /* b */ (TRANSIENT) */;\n",
+        "CREATE /* a /* b */ x */ DATABASE repopulse;\n",
     ],
 )
 def test_a_standard_create_behind_a_sql_comment_is_found(root, sql):
@@ -238,6 +241,7 @@ def test_a_standard_create_behind_a_comment_in_a_python_string_is_found(root):
         "CREATE DATABASE repopulse /* a note */ (TRANSIENT);\n",
         "CREATE DATABASE repopulse /* don't; stop */ (TRANSIENT);\n",
         "CREATE DATABASE repopulse -- it's new\n  (TRANSIENT);\n",
+        "CREATE DATABASE repopulse /* a /* b */ c; */ (TRANSIENT);\n",
     ],
 )
 def test_a_transient_create_with_a_comment_is_accepted(root, sql):
